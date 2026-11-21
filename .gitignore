@@ -6,3 +6,6 @@
 
 # Réglages de l'IDE.
 /.idea/
+
+# Config Claude locale (skills en lien symbolique) : jamais dans un dépôt public.
+/.claude/
