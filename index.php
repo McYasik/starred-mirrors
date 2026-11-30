@@ -105,9 +105,10 @@ $donnees = [
         <?php if (isset($_GET['user'])): ?>
             <p id="erreur-user" class="erreur">Nom de compte GitHub invalide.</p>
         <?php endif; ?>
-        <label for="user">Compte GitHub dont suivre les favoris</label>
+        <label for="user">Compte GitHub dont suivre les favoris (obligatoire)</label>
+        <!-- Après un envoi invalide, le focus revient dans le champ : l'erreur liée est lue aussitôt. -->
         <input type="text" id="user" name="user" required autocomplete="username" spellcheck="false"
-            <?= isset($_GET['user']) ? 'aria-invalid="true" aria-describedby="erreur-user"' : '' ?>>
+            <?= isset($_GET['user']) ? 'aria-invalid="true" aria-describedby="erreur-user" autofocus' : '' ?>>
         <button type="submit">Afficher</button>
     </form>
 </main>
@@ -123,6 +124,7 @@ $donnees = [
 </header>
 
 <main>
+    <h2 id="titre-liste">Favoris</h2>
     <div class="barre">
         <button type="button" id="actualiser">Actualiser depuis GitHub</button>
         <span id="source" class="discret"></span>
@@ -133,32 +135,33 @@ $donnees = [
             <option value="nom">Nom</option>
             <option value="taille">Taille GitHub</option>
         </select>
+        <label><input type="checkbox" id="complet"> Descriptions complètes</label>
+        <!-- Affichage en lignes par défaut ; le choix est gardé dans le navigateur. -->
+        <fieldset class="choix">
+            <legend>Affichage</legend>
+            <label><input type="radio" name="vue" value="lignes" checked> Lignes</label>
+            <label><input type="radio" name="vue" value="cartes"> Cartes</label>
+        </fieldset>
     </div>
+    <!-- Une case par statut : cochée = tout le groupe sélectionné, mixte = une partie. Remplie par app.js. -->
+    <fieldset class="choix groupes">
+        <legend>Sélection groupée</legend>
+        <span id="groupes"></span>
+    </fieldset>
     <p id="annonce" class="annonce" role="status" aria-live="polite"></p>
 
-    <table>
-        <caption>Favoris et état de leur copie locale</caption>
-        <thead>
-        <tr>
-            <th scope="col"><span class="sr-only">Sélection</span></th>
-            <th scope="col">Dépôt</th>
-            <th scope="col">Dernier push GitHub</th>
-            <th scope="col">Dernière copie locale</th>
-            <th scope="col">Taille GitHub / locale</th>
-            <th scope="col">Statut</th>
-            <th scope="col">Commande</th>
-        </tr>
-        </thead>
-        <tbody id="lignes">
-        <tr><td colspan="7">Chargement…</td></tr>
-        </tbody>
-    </table>
+    <!-- Zone à hauteur bornée qui défile seule : les commandes de la sélection restent à portée
+         sous la liste. Focusable pour défiler au clavier. -->
+    <div id="zone" class="zone" role="region" aria-labelledby="titre-liste" tabindex="0">
+        <p>Chargement…</p>
+    </div>
 
-    <section aria-labelledby="titre-selection">
+    <section aria-labelledby="titre-selection" class="panneau-selection">
         <h2 id="titre-selection">Commandes de la sélection</h2>
-        <p class="discret" id="aide-selection">Cocher des dépôts dans le tableau. Une commande par ligne, à coller dans un terminal.</p>
+        <p class="discret" id="aide-selection">Cocher des dépôts dans la liste, un par un ou par groupe. Une commande par ligne, à coller dans un terminal.</p>
         <textarea id="selection" rows="6" readonly aria-labelledby="titre-selection" aria-describedby="aide-selection"></textarea>
         <button type="button" id="copier-selection">Copier la sélection</button>
+        <span id="compte" class="discret"></span>
     </section>
 
     <section aria-labelledby="titre-notes">

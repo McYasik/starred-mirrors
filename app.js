@@ -7,14 +7,20 @@
     const CACHE_KEY = `miroirs.starred.${data.user}.v1`;
     const NOM_SUR   = /^[A-Za-z0-9._-]+$/;
 
-    const tbody     = document.getElementById('lignes');
+    const zone      = document.getElementById('zone');
+    const groupes   = document.getElementById('groupes');
+    const compte    = document.getElementById('compte');
     const tri       = document.getElementById('tri');
     const annonce   = document.getElementById('annonce');
     const source    = document.getElementById('source');
     const selection = document.getElementById('selection');
     const coches    = new Set();
 
+    const VUE_KEY   = 'miroirs.vue';
+
     let favoris = [];
+    // Liste affichée, dans l'ordre du tri : sert aux groupes et à l'ordre de la sélection.
+    let courant = [];
 
     // --- Formatage ---
     const fmtDate = iso => iso ? new Date(iso).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' }) : '';
@@ -96,39 +102,128 @@
         taille: (a, b) => (b.taille ?? 0) - (a.taille ?? 0),
     };
 
-    // --- Rendu ---
-    function rendre() {
-        const liste = lignes().sort(TRIS[tri.value]);
-        if (!liste.length) {
-            tbody.innerHTML = '<tr><td colspan="7">Aucun favori ni copie locale.</td></tr>';
-            return;
+    // Groupes de sélection, dans l'ordre d'urgence. « Tout » regroupe chaque ligne qui a une commande.
+    const GROUPES = [
+        { cle: 'tout',   texte: 'Tout' },
+        { cle: 'retard', texte: 'En retard' },
+        { cle: 'absent', texte: 'Pas de copie' },
+        { cle: 'hors',   texte: 'Hors favoris' },
+        { cle: 'ok',     texte: 'À jour' },
+    ];
+
+    const vue = () => document.querySelector('input[name="vue"]:checked').value;
+
+    // --- Fragments communs aux deux affichages ---
+    const lienNom = l => `<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.nom)}<span class="sr-only"> (nouvel onglet)</span><span aria-hidden="true"> ↗</span></a>`;
+
+    // Infos et lien vers les commits sur une seule ligne, pour garder des lignes basses.
+    function infos(l) {
+        const morceaux = [l.langage, l.licence, l.etoiles != null ? `${l.etoiles.toLocaleString('fr-FR')} étoiles` : null, l.archive ? 'archivé' : null]
+            .filter(Boolean).map(esc);
+        if (l.push) {
+            morceaux.push(`<a href="${esc(l.url)}/commits" target="_blank" rel="noopener">Derniers commits<span class="sr-only"> de ${esc(l.nom)} (nouvel onglet)</span><span aria-hidden="true"> ↗</span></a>`);
         }
-        tbody.innerHTML = liste.map((l, i) => {
-            const cmd = commande(l);
-            const id  = `cmd-${i}`;
-            const infos = [l.langage, l.licence, l.etoiles != null ? `${l.etoiles.toLocaleString('fr-FR')} étoiles` : null, l.archive ? 'archivé' : null]
-                .filter(Boolean).map(esc).join(' · ');
-            return `<tr>
-                <td>${cmd ? `<input type="checkbox" class="coche" data-cmd="${esc(cmd)}" aria-label="Sélectionner ${esc(l.nom)}" ${coches.has(cmd) ? 'checked' : ''}>` : ''}</td>
-                <th scope="row">
-                    <a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.nom)}<span class="sr-only"> (nouvel onglet)</span><span aria-hidden="true"> ↗</span></a>
-                    ${l.description ? `<p class="desc">${esc(l.description)}</p>` : ''}
-                    ${infos ? `<p class="discret">${infos}</p>` : ''}
-                    ${l.push ? `<p class="discret"><a href="${esc(l.url)}/commits" target="_blank" rel="noopener">Derniers commits<span class="sr-only"> de ${esc(l.nom)} (nouvel onglet)</span><span aria-hidden="true"> ↗</span></a></p>` : ''}
-                </th>
-                <td>${l.push ? `<time datetime="${esc(l.push)}">${esc(fmtDate(l.push))}</time>` : ''}</td>
-                <td>${l.local?.synchro ? `<time datetime="${esc(l.local.synchro)}">${esc(fmtDate(l.local.synchro))}</time>` : (l.local ? 'inconnue' : '')}</td>
-                <td>${[l.taille, l.local?.taille].filter(t => t != null).map(t => esc(fmtTaille(t))).join(' / ')}</td>
-                <td><span class="statut statut--${l.statut.cle}">${esc(l.statut.texte)}</span></td>
-                <td>${cmd ? `<code id="${id}">${esc(cmd)}</code>
-                    <button type="button" class="copier" data-cible="${id}" aria-label="Copier la commande de ${esc(l.nom)}">Copier</button>` : 'Nom invalide'}</td>
-            </tr>`;
-        }).join('');
+        return morceaux.length ? `<p class="discret">${morceaux.join(' · ')}</p>` : '';
+    }
+
+    // Description bornée à deux lignes, sauf si « Descriptions complètes » est cochée (classe sur la zone).
+    const desc = l => l.description ? `<p class="desc">${esc(l.description)}</p>` : '';
+
+    const coche = (l, cmd) => cmd
+        ? `<input type="checkbox" class="coche" data-cmd="${esc(cmd)}" aria-label="Sélectionner ${esc(l.nom)}" ${coches.has(cmd) ? 'checked' : ''}>`
+        : '';
+    const datePush  = l => l.push ? `<time datetime="${esc(l.push)}">${esc(fmtDate(l.push))}</time>` : '';
+    const dateCopie = l => l.local?.synchro ? `<time datetime="${esc(l.local.synchro)}">${esc(fmtDate(l.local.synchro))}</time>` : (l.local ? 'inconnue' : '');
+    const tailles   = l => [l.taille, l.local?.taille].filter(t => t != null).map(t => esc(fmtTaille(t))).join(' / ');
+    const badge     = l => `<span class="statut statut--${l.statut.cle}">${esc(l.statut.texte)}</span>`;
+    const blocCmd   = (l, cmd, id) => cmd
+        ? `<code id="${id}">${esc(cmd)}</code>
+           <button type="button" class="copier" data-cible="${id}" aria-label="Copier la commande de ${esc(l.nom)}">Copier</button>`
+        : 'Nom invalide';
+
+    function rendreLignes(liste) {
+        return `<table>
+            <caption>Favoris et état de leur copie locale</caption>
+            <thead><tr>
+                <th scope="col"><span class="sr-only">Sélection</span></th>
+                <th scope="col">Dépôt</th>
+                <th scope="col">Description</th>
+                <th scope="col">Dernier push GitHub</th>
+                <th scope="col">Dernière copie locale</th>
+                <th scope="col">Taille GitHub / locale</th>
+                <th scope="col">Statut</th>
+                <th scope="col">Commande</th>
+            </tr></thead>
+            <tbody>${liste.map((l, i) => `<tr>
+                <td>${coche(l, l.cmd)}</td>
+                <th scope="row" class="col-nom">${lienNom(l)}</th>
+                <td>${desc(l)}${infos(l)}</td>
+                <td>${datePush(l)}</td>
+                <td>${dateCopie(l)}</td>
+                <td>${tailles(l)}</td>
+                <td>${badge(l)}</td>
+                <td class="col-cmd">${blocCmd(l, l.cmd, `cmd-${i}`)}</td>
+            </tr>`).join('')}</tbody>
+        </table>`;
+    }
+
+    // Cartes : mêmes données, en liste de titres h3 pour naviguer d'un dépôt à l'autre.
+    function rendreCartes(liste) {
+        return `<ul class="cartes">${liste.map((l, i) => `<li class="carte">
+            <div class="carte__tete">
+                ${coche(l, l.cmd)}
+                <h3>${lienNom(l)}</h3>
+                ${badge(l)}
+            </div>
+            ${desc(l)}${infos(l)}
+            <dl>
+                <dt>Dernier push GitHub</dt><dd>${datePush(l) || 'inconnu'}</dd>
+                <dt>Dernière copie locale</dt><dd>${dateCopie(l) || 'aucune'}</dd>
+                <dt>Taille GitHub / locale</dt><dd>${tailles(l) || 'inconnue'}</dd>
+            </dl>
+            <div class="col-cmd">${blocCmd(l, l.cmd, `cmd-${i}`)}</div>
+        </li>`).join('')}</ul>`;
+    }
+
+    function rendre() {
+        courant = lignes().sort(TRIS[tri.value]).map(l => ({ ...l, cmd: commande(l) }));
+        // Une commande qui n'existe plus (dépôt copié depuis, retiré des favoris) sort de la sélection.
+        const valides = new Set(courant.map(l => l.cmd).filter(Boolean));
+        [...coches].forEach(c => { if (!valides.has(c)) coches.delete(c); });
+
+        zone.innerHTML = courant.length
+            ? (vue() === 'cartes' ? rendreCartes(courant) : rendreLignes(courant))
+            : '<p>Aucun favori ni copie locale.</p>';
+        rendreGroupes();
         majSelection();
     }
 
+    const membres = cle => courant.filter(l => l.cmd && (cle === 'tout' || l.statut.cle === cle)).map(l => l.cmd);
+
+    // Les cases de groupe sont recréées à chaque rendu (les effectifs changent), puis synchronisées.
+    function rendreGroupes() {
+        groupes.innerHTML = GROUPES.map(g => {
+            const n = membres(g.cle).length;
+            return `<label><input type="checkbox" class="groupe" value="${g.cle}" ${n ? '' : 'disabled'}> ${esc(g.texte)} (${n})</label>`;
+        }).join('');
+        majGroupes();
+    }
+
+    // État d'une case de groupe : cochée si tout le groupe l'est, mixte si une partie seulement.
+    function majGroupes() {
+        groupes.querySelectorAll('.groupe').forEach(c => {
+            const cmds = membres(c.value);
+            const pris = cmds.filter(x => coches.has(x)).length;
+            c.checked = cmds.length > 0 && pris === cmds.length;
+            c.indeterminate = pris > 0 && pris < cmds.length;
+        });
+    }
+
+    // Sélection dans l'ordre de la liste affichée, pas dans l'ordre des clics.
     function majSelection() {
-        selection.value = [...coches].join('\n');
+        const cmds = courant.map(l => l.cmd).filter(c => c && coches.has(c));
+        selection.value = cmds.join('\n');
+        compte.textContent = `${cmds.length} dépôt${cmds.length > 1 ? 's' : ''} sélectionné${cmds.length > 1 ? 's' : ''}`;
     }
 
     async function copier(texte, quoi) {
@@ -141,12 +236,36 @@
     }
 
     // --- Événements ---
-    tbody.addEventListener('change', e => {
+    zone.addEventListener('change', e => {
         if (!e.target.classList.contains('coche')) return;
         e.target.checked ? coches.add(e.target.dataset.cmd) : coches.delete(e.target.dataset.cmd);
+        majGroupes();
         majSelection();
     });
-    tbody.addEventListener('click', e => {
+    // Case de groupe : tout ajouter ou tout retirer, sans re-rendu pour ne pas perdre le défilement.
+    groupes.addEventListener('change', e => {
+        if (!e.target.classList.contains('groupe')) return;
+        const cmds = membres(e.target.value);
+        cmds.forEach(c => e.target.checked ? coches.add(c) : coches.delete(c));
+        zone.querySelectorAll('.coche').forEach(c => { c.checked = coches.has(c.dataset.cmd); });
+        majGroupes();
+        majSelection();
+        annoncer(compte.textContent);
+    });
+    document.querySelectorAll('input[name="vue"]').forEach(r => r.addEventListener('change', () => {
+        localStorage.setItem(VUE_KEY, vue());
+        rendre();
+    }));
+    const complet = document.getElementById('complet');
+    const DESC_KEY = 'miroirs.descriptions';
+    const majComplet = () => zone.classList.toggle('desc-complete', complet.checked);
+    complet.checked = localStorage.getItem(DESC_KEY) === '1';
+    majComplet();
+    complet.addEventListener('change', () => {
+        localStorage.setItem(DESC_KEY, complet.checked ? '1' : '0');
+        majComplet();
+    });
+    zone.addEventListener('click', e => {
         const btn = e.target.closest('.copier');
         if (btn) copier(document.getElementById(btn.dataset.cible).textContent, 'Commande');
     });
@@ -170,7 +289,9 @@
     }
     document.getElementById('actualiser').addEventListener('click', actualiser);
 
-    // Démarrage : le cache s'il existe, sinon un premier appel à GitHub.
+    // Démarrage : la vue gardée, puis le cache s'il existe, sinon un premier appel à GitHub.
+    const vueGardee = document.querySelector(`input[name="vue"][value="${localStorage.getItem(VUE_KEY) === 'cartes' ? 'cartes' : 'lignes'}"]`);
+    vueGardee.checked = true;
     const cache = JSON.parse(localStorage.getItem(CACHE_KEY) ?? 'null');
     if (cache) {
         favoris = cache.favoris;
