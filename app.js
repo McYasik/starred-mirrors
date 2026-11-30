@@ -19,8 +19,11 @@
     const VUE_KEY   = 'miroirs.vue';
 
     let favoris = [];
-    // Liste affichée, dans l'ordre du tri : sert aux groupes et à l'ordre de la sélection.
+    // Toutes les lignes, dans l'ordre du tri : sert à la sélection, qui survit au filtre.
+    let toutes = [];
+    // Lignes affichées après la recherche : les groupes n'agissent que sur elles.
     let courant = [];
+    const recherche = document.getElementById('recherche');
 
     // --- Formatage ---
     const fmtDate = iso => iso ? new Date(iso).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' }) : '';
@@ -136,10 +139,14 @@
     const dateCopie = l => l.local?.synchro ? `<time datetime="${esc(l.local.synchro)}">${esc(fmtDate(l.local.synchro))}</time>` : (l.local ? 'inconnue' : '');
     const tailles   = l => [l.taille, l.local?.taille].filter(t => t != null).map(t => esc(fmtTaille(t))).join(' / ');
     const badge     = l => `<span class="statut statut--${l.statut.cle}">${esc(l.statut.texte)}</span>`;
-    const blocCmd   = (l, cmd, id) => cmd
+    const blocCmd   = (l, cmd, id) => (cmd
         ? `<code id="${id}">${esc(cmd)}</code>
            <button type="button" class="copier" data-cible="${id}" aria-label="Copier la commande de ${esc(l.nom)}">Copier</button>`
-        : 'Nom invalide';
+        : 'Nom invalide') + voir(l);
+    // Un miroir présent se consulte et se déballe sur projet.php ; le compte suit pour le retour.
+    const voir = l => l.local
+        ? `<a class="voir" href="projet.php?d=${encodeURIComponent(l.local.dossier)}&amp;user=${encodeURIComponent(data.user)}">Voir le projet<span class="sr-only"> ${esc(l.nom)}</span></a>`
+        : '';
 
     function rendreLignes(liste) {
         return `<table>
@@ -185,15 +192,29 @@
         </li>`).join('')}</ul>`;
     }
 
+    // Texte comparable : minuscules, sans accents, pour qu'« eclair » trouve « éclair ».
+    const plat = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+    // Chaque mot cherché doit apparaître quelque part dans le nom, la description, le langage ou la licence.
+    function filtrer(liste) {
+        const mots = plat(recherche.value).split(/\s+/).filter(Boolean);
+        if (!mots.length) return liste;
+        return liste.filter(l => {
+            const texte = plat([l.nom, l.description, l.langage, l.licence].join(' '));
+            return mots.every(m => texte.includes(m));
+        });
+    }
+
     function rendre() {
-        courant = lignes().sort(TRIS[tri.value]).map(l => ({ ...l, cmd: commande(l) }));
+        toutes = lignes().sort(TRIS[tri.value]).map(l => ({ ...l, cmd: commande(l) }));
+        courant = filtrer(toutes);
         // Une commande qui n'existe plus (dépôt copié depuis, retiré des favoris) sort de la sélection.
-        const valides = new Set(courant.map(l => l.cmd).filter(Boolean));
+        const valides = new Set(toutes.map(l => l.cmd).filter(Boolean));
         [...coches].forEach(c => { if (!valides.has(c)) coches.delete(c); });
 
         zone.innerHTML = courant.length
             ? (vue() === 'cartes' ? rendreCartes(courant) : rendreLignes(courant))
-            : '<p>Aucun favori ni copie locale.</p>';
+            : `<p>${toutes.length ? 'Aucun favori ne correspond à la recherche.' : 'Aucun favori ni copie locale.'}</p>`;
         rendreGroupes();
         majSelection();
     }
@@ -221,7 +242,7 @@
 
     // Sélection dans l'ordre de la liste affichée, pas dans l'ordre des clics.
     function majSelection() {
-        const cmds = courant.map(l => l.cmd).filter(c => c && coches.has(c));
+        const cmds = toutes.map(l => l.cmd).filter(c => c && coches.has(c));
         selection.value = cmds.join('\n');
         compte.textContent = `${cmds.length} dépôt${cmds.length > 1 ? 's' : ''} sélectionné${cmds.length > 1 ? 's' : ''}`;
     }
@@ -274,6 +295,18 @@
         else annoncer('Aucun dépôt sélectionné');
     });
     tri.addEventListener('change', rendre);
+
+    // Recherche : rendu à chaque frappe (quelques dizaines de lignes), annonce du nombre une fois
+    // la frappe posée, pour ne pas couper la lecture à chaque lettre.
+    let attente;
+    recherche.addEventListener('input', () => {
+        rendre();
+        clearTimeout(attente);
+        attente = setTimeout(() => {
+            const n = courant.length;
+            annoncer(recherche.value.trim() ? `${n} favori${n > 1 ? 's' : ''} sur ${toutes.length}` : `${n} favoris`);
+        }, 600);
+    });
 
     async function actualiser() {
         annoncer('Lecture des favoris sur GitHub…');

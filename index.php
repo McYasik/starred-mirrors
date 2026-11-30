@@ -2,59 +2,34 @@
 /*
  * Miroirs locaux des dépôts mis en favori (starred) sur GitHub.
  *
- * Invariant : cette page ne fait que lire. Elle ne lance jamais git et n'écrit rien (Apache
- * tourne en www-data) ; elle produit les commandes que l'utilisateur copie et lance lui-même.
- * Côté serveur : l'état des copies locales (repos/*.git). Côté navigateur : la liste des favoris,
- * lue sur l'API publique de GitHub (sans token) et gardée en cache dans localStorage.
+ * Invariant : cette page ne fait que lire et n'écrit rien (Apache tourne en www-data) ; elle
+ * produit les commandes que l'utilisateur copie et lance lui-même. Côté serveur : l'état des
+ * miroirs (miroirs/*.git, voir lib.php). Côté navigateur : la liste des favoris, lue sur l'API
+ * publique de GitHub (sans token) et gardée en cache dans localStorage. Le détail d'un miroir et
+ * les commandes pour le déballer sont sur projet.php.
  */
 
 declare(strict_types=1);
 
-// Dossier des copies : repos/ à côté de la page, sauf si config.php (local, ignoré par git)
-// en désigne un autre, par exemple sur un disque externe. Modèle : config.example.php.
-$config     = is_file(__DIR__ . '/config.php') ? require __DIR__ . '/config.php' : [];
-$configure  = is_array($config) && !empty($config['repos_dir']);
-define('REPOS_DIR', $configure ? rtrim((string) $config['repos_dir'], '/') : __DIR__ . '/repos');
-
-// Un miroir se nomme <owner>__<repo>.git ; tout autre dossier est ignoré.
-const NOM_MIROIR = '/^([A-Za-z0-9._-]+)__([A-Za-z0-9._-]+)\.git$/';
-
-/** Taille cumulée d'un dossier, en octets. */
-function taille_dossier(string $dossier): int {
-    $total = 0;
-    $it = new RecursiveIteratorIterator(
-        new RecursiveDirectoryIterator($dossier, FilesystemIterator::SKIP_DOTS)
-    );
-    foreach ($it as $fichier) {
-        $total += $fichier->getSize();
-    }
-    return $total;
-}
+require __DIR__ . '/lib.php';
 
 /**
- * État des copies locales : clé "owner/repo" en minuscules (GitHub ignore la casse).
- * Dernière synchro = FETCH_HEAD, réécrit à chaque remote update ; à défaut, packed-refs,
- * écrit par le clone initial.
+ * État des miroirs : clé "owner/repo" en minuscules (GitHub ignore la casse).
  *
  * @return array<string, array<string, mixed>>
  */
 function etat_local(): array {
     $etat = [];
-    $noms = is_dir(REPOS_DIR) ? @scandir(REPOS_DIR) : false;
+    $noms = is_dir(MIROIRS_DIR) ? @scandir(MIROIRS_DIR) : false;
     if ($noms === false) {
         return $etat;
     }
     foreach ($noms as $nom) {
-        if (!preg_match(NOM_MIROIR, $nom, $m) || !is_dir(REPOS_DIR . '/' . $nom)) {
+        if (!preg_match(NOM_MIROIR, $nom, $m) || !is_dir(MIROIRS_DIR . '/' . $nom)) {
             continue;
         }
-        $chemin = REPOS_DIR . '/' . $nom;
-        $synchro = null;
-        foreach (['FETCH_HEAD', 'packed-refs'] as $temoin) {
-            if (is_file($chemin . '/' . $temoin)) {
-                $synchro = max($synchro ?? 0, filemtime($chemin . '/' . $temoin));
-            }
-        }
+        $chemin = MIROIRS_DIR . '/' . $nom;
+        $synchro = synchro_miroir($chemin);
         $etat[strtolower($m[1] . '/' . $m[2])] = [
             'nom'     => $m[1] . '/' . $m[2],
             'dossier' => $nom,
@@ -72,18 +47,11 @@ if (!preg_match('/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/', $user)) {
     $user = null;
 }
 
-// Un dossier configuré absent (disque non monté) ou illisible pour le serveur web ferait croire
-// qu'aucune copie n'existe : on le signale. repos/ absent par défaut = rien de copié, c'est normal.
-$probleme = null;
-if (!is_dir(REPOS_DIR)) {
-    $probleme = $configure ? 'Dossier des copies introuvable (disque non monté ?) : les statuts sont faux.' : null;
-} elseif (!is_readable(REPOS_DIR) || @scandir(REPOS_DIR) === false) {
-    $probleme = 'Dossier des copies illisible pour le serveur web : les statuts sont faux, les commandes restent justes.';
-}
+$probleme = probleme_dossier();
 
 $donnees = [
     'user'     => $user,
-    'reposDir' => REPOS_DIR,
+    'reposDir' => MIROIRS_DIR,
     'local'    => (object) etat_local(),
 ];
 ?><!DOCTYPE html>
@@ -116,8 +84,9 @@ $donnees = [
 </html>
 <?php return; endif; ?>
     <p>Favoris de <a href="https://github.com/<?= htmlspecialchars($user) ?>?tab=stars"><?= htmlspecialchars($user) ?></a>,
-        copiés dans <code><?= htmlspecialchars(REPOS_DIR) ?></code><?= $configure ? ' (config.php)' : '' ?>.
-        La page ne lance rien : elle donne les commandes à copier.</p>
+        copiés dans <code><?= h(MIROIRS_DIR) ?></code><?= RACINE_CONFIGUREE ? ' (config.php)' : '' ?>.
+        La page ne lance rien : elle donne les commandes à copier. « Voir le projet » permet d'en
+        tirer une copie utilisable, entière ou en partie.</p>
     <?php if ($probleme): ?>
         <p class="erreur" role="alert"><?= htmlspecialchars($probleme) ?></p>
     <?php endif; ?>
@@ -125,6 +94,12 @@ $donnees = [
 
 <main>
     <h2 id="titre-liste">Favoris</h2>
+    <!-- Filtre au fil de la frappe ; le nombre de résultats est annoncé par la zone #annonce. -->
+    <div class="recherche" role="search">
+        <label for="recherche">Rechercher un favori</label>
+        <input type="search" id="recherche" autocomplete="off" spellcheck="false" aria-describedby="aide-recherche">
+        <span id="aide-recherche" class="discret">Nom, description, langage ou licence. Plusieurs mots : tous doivent y être.</span>
+    </div>
     <div class="barre">
         <button type="button" id="actualiser">Actualiser depuis GitHub</button>
         <span id="source" class="discret"></span>
