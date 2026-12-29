@@ -18,6 +18,13 @@
 
     const VUE_KEY   = 'miroirs.vue';
 
+    // Existence sur GitHub des dépôts hors favoris, gardée un jour. Ne dépend pas du compte suivi.
+    const EXISTENCE_KEY   = 'miroirs.existence.v1';
+    const EXISTENCE_DUREE = 24 * 3600 * 1000;
+    // Borne par passage : un compte sans rapport avec les copies ne doit pas vider le quota.
+    const EXISTENCE_MAX   = 20;
+    const existence = JSON.parse(localStorage.getItem(EXISTENCE_KEY) ?? '{}');
+
     let favoris = [];
     // Toutes les lignes, dans l'ordre du tri : sert à la sélection, qui survit au filtre.
     let toutes = [];
@@ -67,6 +74,28 @@
         return cache;
     }
 
+    // Demande à GitHub si les dépôts hors favoris existent encore, et rend le nombre de disparus.
+    // Seuls 404 (supprimé ou privé, GitHub ne distingue pas) et 451 (retrait légal) valent
+    // disparition : une panne ou un quota épuisé ne prouve rien et garde la dernière réponse connue.
+    async function verifierExistence(forcer = false) {
+        const perime = nom => forcer || !(Date.now() - new Date(existence[nom]?.date) < EXISTENCE_DUREE);
+        const orphelins = toutes.filter(l => l.horsFavoris).map(l => l.nom);
+        for (const nom of orphelins.filter(perime).slice(0, EXISTENCE_MAX)) {
+            try {
+                const r = await fetch(`https://api.github.com/repos/${nom}`, { headers: { Accept: 'application/vnd.github+json' } });
+                const disparu = r.status === 404 || r.status === 451;
+                if (!r.ok && !disparu) break;
+                existence[nom] = { disparu, date: new Date().toISOString() };
+            } catch {
+                break;
+            }
+        }
+        localStorage.setItem(EXISTENCE_KEY, JSON.stringify(existence));
+        // Pas de nouveau rendu si rien ne change : il ferait perdre le focus dans la liste.
+        if (toutes.some(l => l.horsFavoris && (l.statut.cle === 'disparu') !== !!existence[l.nom]?.disparu)) rendre();
+        return toutes.filter(l => l.statut.cle === 'disparu').length;
+    }
+
     // --- Lignes : favoris + copies locales orphelines ---
     function lignes() {
         const local = { ...data.local };
@@ -82,14 +111,17 @@
     }
 
     function statut(l) {
-        if (l.horsFavoris) return { cle: 'hors', ordre: 0, texte: 'Hors favoris' };
-        if (!l.local) return { cle: 'absent', ordre: 1, texte: 'Pas de copie' };
-        if (!l.local.synchro || new Date(l.push) > new Date(l.local.synchro)) return { cle: 'retard', ordre: 2, texte: 'En retard' };
-        return { cle: 'ok', ordre: 3, texte: 'À jour' };
+        if (l.horsFavoris && existence[l.nom]?.disparu) return { cle: 'disparu', ordre: 0, texte: 'Disparu de GitHub' };
+        if (l.horsFavoris) return { cle: 'hors', ordre: 1, texte: 'Hors favoris' };
+        if (!l.local) return { cle: 'absent', ordre: 2, texte: 'Pas de copie' };
+        if (!l.local.synchro || new Date(l.push) > new Date(l.local.synchro)) return { cle: 'retard', ordre: 3, texte: 'En retard' };
+        return { cle: 'ok', ordre: 4, texte: 'À jour' };
     }
 
     // Commande à lancer : clone miroir la première fois, mise à jour ensuite (sans --prune).
+    // Rien pour un dépôt disparu : git échouerait, en demandant au passage un identifiant.
     function commande(l) {
+        if (l.statut.cle === 'disparu') return null;
         const [owner, repo] = l.nom.split('/');
         if (!NOM_SUR.test(owner ?? '') || !NOM_SUR.test(repo ?? '')) return null;
         // Chemin entre apostrophes pour le shell ; une apostrophe du chemin devient '\''.
@@ -117,7 +149,8 @@
     const vue = () => document.querySelector('input[name="vue"]:checked').value;
 
     // --- Fragments communs aux deux affichages ---
-    const lienNom = l => `<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.nom)}<span class="sr-only"> (nouvel onglet)</span><span aria-hidden="true"> ↗</span></a>`;
+    // Un dépôt disparu perd son lien, qui mènerait à une page 404.
+    const lienNom = l => l.statut.cle === 'disparu' ? esc(l.nom) : `<a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.nom)}<span class="sr-only"> (nouvel onglet)</span><span aria-hidden="true"> ↗</span></a>`;
 
     // Infos et lien vers les commits sur une seule ligne, pour garder des lignes basses.
     function infos(l) {
@@ -142,7 +175,7 @@
     const blocCmd   = (l, cmd, id) => (cmd
         ? `<code id="${id}">${esc(cmd)}</code>
            <button type="button" class="copier" data-cible="${id}" aria-label="Copier la commande de ${esc(l.nom)}">Copier</button>`
-        : 'Nom invalide') + voir(l);
+        : (l.statut.cle === 'disparu' ? '<p class="discret">Plus de mise à jour possible, copie à conserver.</p>' : 'Nom invalide')) + voir(l);
     // Un miroir présent se consulte et se déballe sur projet.php ; le compte suit pour le retour.
     const voir = l => l.local
         ? `<a class="voir" href="projet.php?d=${encodeURIComponent(l.local.dossier)}&amp;user=${encodeURIComponent(data.user)}">Voir le projet<span class="sr-only"> ${esc(l.nom)}</span></a>`
@@ -310,15 +343,21 @@
 
     async function actualiser() {
         annoncer('Lecture des favoris sur GitHub…');
+        let lus = false;
         try {
             const cache = await chargerGithub();
             favoris = cache.favoris;
             source.textContent = `Favoris lus le ${fmtDate(cache.date)}`;
             annoncer(`${favoris.length} favoris chargés`);
+            lus = true;
         } catch (err) {
             annoncer(`Échec : ${err.message}. Données en cache conservées.`);
         }
         rendre();
+        // Sans liste à jour, toutes les copies passeraient pour orphelines : ne rien vérifier.
+        if (!lus) return;
+        const n = await verifierExistence(true);
+        if (n) annoncer(`${favoris.length} favoris chargés, ${n} copie${n > 1 ? 's' : ''} d'un dépôt disparu de GitHub`);
     }
     document.getElementById('actualiser').addEventListener('click', actualiser);
 
@@ -330,6 +369,7 @@
         favoris = cache.favoris;
         source.textContent = `Favoris lus le ${fmtDate(cache.date)} (cache)`;
         rendre();
+        verifierExistence();
     } else {
         actualiser();
     }

@@ -92,7 +92,8 @@ button, select { font: inherit; padding: 0.3rem 0.7rem; }
 .statut--ok     { background: #dafbe1; color: #116329; }
 .statut--retard { background: #fff1c2; color: #6c4400; }
 .statut--absent { background: #eaeef2; color: #424a53; }
-.statut--hors   { background: #ffebe9; color: #a40e26; }
+.statut--hors   { background: #fbefff; color: #6639ba; }
+.statut--disparu { background: #ffebe9; color: #a40e26; }
 
 textarea { width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace; font-size: 0.85em; }
 

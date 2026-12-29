@@ -4,8 +4,8 @@ Une page locale pour garder une copie complète (toutes les branches et tous les
 mis en favori sur GitHub, au cas où l'un d'eux disparaîtrait ou passerait en privé.
 
 La page ne lance rien toute seule. Elle affiche, pour chaque favori, le dernier push sur
-GitHub, la date de la copie locale et un statut (pas de copie, en retard, à jour, hors favoris),
-puis donne la commande à copier dans un terminal. On met à jour ce qu'on veut, quand on veut.
+GitHub, la date de la copie locale et un statut (pas de copie, en retard, à jour, hors favoris,
+disparu de GitHub), puis donne la commande à copier dans un terminal. On met à jour ce qu'on veut, quand on veut.
 
 ## Lancer
 
@@ -15,6 +15,10 @@ compte à suivre : aucun nom de compte n'est écrit dans le code.
 
 La liste des favoris vient de l'API publique de GitHub, sans token : 60 requêtes par heure,
 d'où le cache dans le navigateur et le bouton « Actualiser ».
+
+Pour chaque copie qui n'est plus dans les favoris, la page demande à GitHub si le dépôt existe
+encore (réponse gardée un jour). S'il a été supprimé ou passé en privé, il s'affiche « Disparu de
+GitHub » et aucune mise à jour n'est plus proposée : la copie locale est à conserver.
 
 ## Rangement
 

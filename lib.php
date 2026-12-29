@@ -67,12 +67,13 @@ function git(string $depot, array $args, int $max = 2_000_000): ?string {
 
 /**
  * Date de dernière synchro d'un miroir (horodatage), ou null. FETCH_HEAD est réécrit à chaque
- * remote update ; à défaut, packed-refs, écrit par le clone initial.
+ * remote update ; à défaut, packed-refs, écrit par le clone initial. Un témoin vide est ignoré :
+ * git vide FETCH_HEAD avant de contacter le serveur, et le laisse ainsi quand la mise à jour échoue.
  */
 function synchro_miroir(string $chemin): ?int {
     $synchro = null;
     foreach (['FETCH_HEAD', 'packed-refs'] as $temoin) {
-        if (is_file($chemin . '/' . $temoin)) {
+        if (is_file($chemin . '/' . $temoin) && filesize($chemin . '/' . $temoin) > 0) {
             $synchro = max($synchro ?? 0, (int) filemtime($chemin . '/' . $temoin));
         }
     }

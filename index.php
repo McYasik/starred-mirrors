@@ -146,8 +146,10 @@ $donnees = [
                 Un force-push, lui, remplace la branche locale.</li>
             <li>Un miroir copie aussi les références des pull requests (<code>refs/pull/*</code>) : la copie
                 peut dépasser la taille annoncée par GitHub.</li>
-            <li>Statut « Hors favoris » : copie locale dont le dépôt n'est plus dans tes favoris, ou a disparu
-                de GitHub. La copie est conservée.</li>
+            <li>Statut « Hors favoris » : copie locale dont le dépôt n'est plus dans tes favoris, mais
+                existe toujours sur GitHub.</li>
+            <li>Statut « Disparu de GitHub » : dépôt supprimé ou passé en privé (GitHub ne dit pas lequel).
+                Plus aucune mise à jour n'est proposée : la copie locale est à conserver.</li>
         </ul>
     </section>
 </main>
